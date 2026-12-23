@@ -15,7 +15,14 @@ from homeassistant.components import bluetooth
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
 
-from .const import DOMAIN, RETRY_DELAY, STALE_AFTER, STATUS_UUID, TEMPERATURE_UUID
+from .const import (
+    DOMAIN,
+    RETRY_DELAY,
+    SILENT_AFTER,
+    STALE_AFTER,
+    STATUS_UUID,
+    TEMPERATURE_UUID,
+)
 from .parser import parse_battery_voltage, parse_temperatures
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,6 +43,7 @@ class CookPerfectConnection:
         self._listeners: set[Callable[[], None]] = set()
         self._cancel_callbacks: list[Callable[[], None]] = []
         self._cancel_stale: CALLBACK_TYPE | None = None
+        self._cancel_silence: CALLBACK_TYPE | None = None
 
     @callback
     def async_add_listener(self, update: Callable[[], None]) -> Callable[[], None]:
@@ -105,8 +113,7 @@ class CookPerfectConnection:
     @callback
     def _async_on_stale(self, _now: object) -> None:
         self._cancel_stale = None
-        if self._client is None:
-            self._async_publish(None)
+        self._async_publish(None)
 
     @callback
     def _async_cancel_stale(self) -> None:
@@ -115,13 +122,41 @@ class CookPerfectConnection:
             self._cancel_stale = None
 
     @callback
+    def _async_watch_for_silence(self) -> None:
+        self._async_cancel_silence()
+        self._cancel_silence = async_call_later(
+            self._hass, SILENT_AFTER, self._async_on_silence
+        )
+
+    @callback
+    def _async_on_silence(self, _now: object) -> None:
+        self._cancel_silence = None
+        if self._client is None:
+            return
+        _LOGGER.debug("%s stopped sending temperatures, reconnecting", self.address)
+        self._async_mark_stale_later()
+        self._hass.async_create_background_task(
+            self._async_drop_silent_client(self._client),
+            f"{DOMAIN} drop silent {self.address}",
+        )
+
+    async def _async_drop_silent_client(
+        self, client: BleakClientWithServiceCache
+    ) -> None:
+        with suppress(Exception):
+            await client.disconnect()
+        self._async_on_disconnect(client)
+
+    @callback
+    def _async_cancel_silence(self) -> None:
+        if self._cancel_silence is not None:
+            self._cancel_silence()
+            self._cancel_silence = None
+
+    @callback
     def _async_on_notify(
         self, _characteristic: BleakGATTCharacteristic, data: bytearray
     ) -> None:
-        self._async_update(data)
-
-    @callback
-    def _async_update(self, data: bytes | bytearray) -> None:
         if self._client is None:
             return
         try:
@@ -130,6 +165,7 @@ class CookPerfectConnection:
             _LOGGER.debug("Ignoring payload from %s: %s", self.address, err)
             return
         self._async_cancel_stale()
+        self._async_watch_for_silence()
         self._async_publish(temperatures)
 
     @callback
@@ -147,6 +183,7 @@ class CookPerfectConnection:
         except ValueError as err:
             _LOGGER.debug("Ignoring status from %s: %s", self.address, err)
             return
+        _LOGGER.debug("%s status %s", self.address, data.hex())
         self.battery_voltage = voltage
         self._async_notify_listeners()
 
@@ -174,7 +211,10 @@ class CookPerfectConnection:
                     disconnected_callback=self._async_on_disconnect,
                 )
                 self._client = client
-                self._async_update(await client.read_gatt_char(TEMPERATURE_UUID))
+                self._async_watch_for_silence()
+                # A read returns the last value from before the connection, however old,
+                # so only notifications count as readings.
+                await client.read_gatt_char(TEMPERATURE_UUID)
                 await client.start_notify(TEMPERATURE_UUID, self._async_on_notify)
                 await self._async_start_status(client)
                 _LOGGER.debug("%s connected", self.address)
@@ -194,6 +234,7 @@ class CookPerfectConnection:
 
     async def _async_disconnect(self) -> None:
         self._async_cancel_stale()
+        self._async_cancel_silence()
         await self._async_drop_client()
         self._async_publish(None)
 
