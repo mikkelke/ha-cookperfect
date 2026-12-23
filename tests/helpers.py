@@ -8,7 +8,12 @@ from homeassistant.const import CONF_ADDRESS
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.cookperfect.const import DOMAIN, SERVICE_UUID
+from custom_components.cookperfect.const import (
+    DOMAIN,
+    SERVICE_UUID,
+    STATUS_UUID,
+    TEMPERATURE_UUID,
+)
 
 ADDRESS = "20:73:6A:10:0C:A6"
 TITLE = "CookPerfect 0CA6"
@@ -16,6 +21,11 @@ TITLE = "CookPerfect 0CA6"
 PAYLOAD_1 = bytes.fromhex("e752000034540000815500003e570000505f0000")
 PAYLOAD_2 = bytes.fromhex("56530000a3540000f05500003e570000505f0000")
 PAYLOAD_3 = bytes.fromhex("5653000012550000f0550000ad570000505f0000")
+
+
+def status_payload(millivolts):
+    return bytes(12) + millivolts.to_bytes(2, "little") + bytes(2)
+
 
 KEYS = ("core", "ambient", "needle_1", "needle_2", "needle_3", "needle_4")
 CONNECTED = {
@@ -63,13 +73,23 @@ def config_entry():
 
 class FakeClient:
     def __init__(self):
-        self.read_gatt_char = AsyncMock(return_value=bytearray(PAYLOAD_1))
+        self.values = {
+            TEMPERATURE_UUID: bytearray(PAYLOAD_1),
+            STATUS_UUID: bytearray(status_payload(2900)),
+        }
+        self.read_gatt_char = AsyncMock(side_effect=self._read)
         self.start_notify = AsyncMock()
         self.stop_notify = AsyncMock()
         self.disconnect = AsyncMock()
 
-    def notify(self, payload):
-        self.start_notify.call_args.args[1](None, bytearray(payload))
+    async def _read(self, uuid):
+        if isinstance(value := self.values[uuid], Exception):
+            raise value
+        return value
+
+    def notify(self, payload, uuid=TEMPERATURE_UUID):
+        handlers = {call.args[0]: call.args[1] for call in self.start_notify.mock_calls}
+        handlers[uuid](None, bytearray(payload))
 
 
 async def setup(hass):
@@ -88,6 +108,19 @@ def readings(hass):
         ).state
         for key in KEYS
     }
+
+
+def battery(hass):
+    registry = er.async_get(hass)
+    return tuple(
+        hass.states.get(
+            registry.async_get_entity_id(platform, DOMAIN, f"{ADDRESS}_{key}")
+        ).state
+        for platform, key in (
+            ("sensor", "battery_voltage"),
+            ("binary_sensor", "battery_low"),
+        )
+    )
 
 
 def advertisement_callback(stack):

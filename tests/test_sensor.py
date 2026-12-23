@@ -9,7 +9,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH
 
-from custom_components.cookperfect.const import DOMAIN
+from custom_components.cookperfect.const import DOMAIN, TEMPERATURE_UUID
 
 from .helpers import ADDRESS, KEYS, TITLE, advertise, readings, setup
 
@@ -78,7 +78,7 @@ async def test_entities_and_device(hass, stack, establish):
 async def test_implausible_needle_values_are_unknown(
     hass, stack, establish, client, raw, expected
 ):
-    client.read_gatt_char.return_value = bytearray(struct.pack("<5I", *raw))
+    client.values[TEMPERATURE_UUID] = bytearray(struct.pack("<5I", *raw))
     await setup(hass)
     await advertise(hass, stack)
     assert readings(hass) == expected

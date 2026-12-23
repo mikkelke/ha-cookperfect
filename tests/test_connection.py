@@ -11,7 +11,11 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
-from custom_components.cookperfect.const import STALE_AFTER, TEMPERATURE_UUID
+from custom_components.cookperfect.const import (
+    STALE_AFTER,
+    STATUS_UUID,
+    TEMPERATURE_UUID,
+)
 
 from .helpers import (
     ADDRESS,
@@ -59,9 +63,9 @@ async def test_connects_on_advertisement_and_publishes_readings(
     assert establish.call_args.args[0] is BleakClientWithServiceCache
     assert establish.call_args.args[1].address == ADDRESS
     assert establish.call_args.args[2] == TITLE
-    client.read_gatt_char.assert_awaited_once_with(TEMPERATURE_UUID)
-    client.start_notify.assert_awaited_once()
-    assert client.start_notify.call_args.args[0] == TEMPERATURE_UUID
+    uuids = [TEMPERATURE_UUID, STATUS_UUID]
+    assert [call.args[0] for call in client.read_gatt_char.mock_calls] == uuids
+    assert [call.args[0] for call in client.start_notify.mock_calls] == uuids
     assert readings(hass) == CONNECTED
 
     client.notify(PAYLOAD_2)
@@ -174,7 +178,7 @@ async def test_failure_after_connecting_disconnects_and_hides_readings(
     with patch("custom_components.cookperfect.connection.RETRY_DELAY", 0):
         await setup(hass)
         await advertise(hass, stack)
-    client.stop_notify.assert_awaited_once_with(TEMPERATURE_UUID)
+    client.stop_notify.assert_any_await(TEMPERATURE_UUID)
     client.disconnect.assert_awaited_once_with()
     await pass_stale_window(hass)
     assert readings(hass) == UNAVAILABLE
@@ -187,7 +191,7 @@ async def test_unload_stops_notifications_and_disconnects(
     await advertise(hass, stack)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
-    client.stop_notify.assert_awaited_once_with(TEMPERATURE_UUID)
+    client.stop_notify.assert_any_await(TEMPERATURE_UUID)
     client.disconnect.assert_awaited_once_with()
 
 

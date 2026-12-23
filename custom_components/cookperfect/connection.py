@@ -9,13 +9,14 @@ from contextlib import suppress
 
 from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak.backends.device import BLEDevice
+from bleak.exc import BleakError
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
 from homeassistant.components import bluetooth
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
 
-from .const import DOMAIN, RETRY_DELAY, STALE_AFTER, TEMPERATURE_UUID
-from .parser import parse_temperatures
+from .const import DOMAIN, RETRY_DELAY, STALE_AFTER, STATUS_UUID, TEMPERATURE_UUID
+from .parser import parse_battery_voltage, parse_temperatures
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,6 +27,7 @@ class CookPerfectConnection:
     def __init__(self, hass: HomeAssistant, address: str, name: str) -> None:
         self.address = address
         self.temperatures: tuple[float | None, ...] | None = None
+        self.battery_voltage: int | None = None
         self._hass = hass
         self._name = name
         self._client: BleakClientWithServiceCache | None = None
@@ -131,8 +133,32 @@ class CookPerfectConnection:
         self._async_publish(temperatures)
 
     @callback
+    def _async_on_status(
+        self, _characteristic: BleakGATTCharacteristic, data: bytearray
+    ) -> None:
+        self._async_update_status(data)
+
+    @callback
+    def _async_update_status(self, data: bytes | bytearray) -> None:
+        if self._client is None:
+            return
+        try:
+            voltage = parse_battery_voltage(data)
+        except ValueError as err:
+            _LOGGER.debug("Ignoring status from %s: %s", self.address, err)
+            return
+        self.battery_voltage = voltage
+        self._async_notify_listeners()
+
+    @callback
     def _async_publish(self, temperatures: tuple[float | None, ...] | None) -> None:
         self.temperatures = temperatures
+        if temperatures is None:
+            self.battery_voltage = None
+        self._async_notify_listeners()
+
+    @callback
+    def _async_notify_listeners(self) -> None:
         for update in tuple(self._listeners):
             update()
 
@@ -150,12 +176,21 @@ class CookPerfectConnection:
                 self._client = client
                 self._async_update(await client.read_gatt_char(TEMPERATURE_UUID))
                 await client.start_notify(TEMPERATURE_UUID, self._async_on_notify)
+                await self._async_start_status(client)
                 _LOGGER.debug("%s connected", self.address)
             except Exception:
                 _LOGGER.debug("Connecting to %s failed", self.address, exc_info=True)
                 await self._async_drop_client()
                 self._async_mark_stale_later()
                 await asyncio.sleep(RETRY_DELAY)
+
+    async def _async_start_status(self, client: BleakClientWithServiceCache) -> None:
+        # The temperatures must keep working on a receiver without a readable status.
+        try:
+            self._async_update_status(await client.read_gatt_char(STATUS_UUID))
+            await client.start_notify(STATUS_UUID, self._async_on_status)
+        except (BleakError, TimeoutError):
+            _LOGGER.debug("No status from %s", self.address, exc_info=True)
 
     async def _async_disconnect(self) -> None:
         self._async_cancel_stale()
@@ -165,7 +200,8 @@ class CookPerfectConnection:
     async def _async_drop_client(self) -> None:
         client, self._client = self._client, None
         if client is not None:
-            with suppress(Exception):
-                await client.stop_notify(TEMPERATURE_UUID)
+            for uuid in (TEMPERATURE_UUID, STATUS_UUID):
+                with suppress(Exception):
+                    await client.stop_notify(uuid)
             with suppress(Exception):
                 await client.disconnect()

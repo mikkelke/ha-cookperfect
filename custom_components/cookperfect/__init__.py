@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 
 from .connection import CookPerfectConnection
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
 type CookPerfectConfigEntry = ConfigEntry[CookPerfectConnection]
 

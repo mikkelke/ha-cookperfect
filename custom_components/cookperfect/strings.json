@@ -38,6 +38,9 @@
       },
       "needle_4": {
         "name": "Needle 4"
+      },
+      "battery_voltage": {
+        "name": "Battery voltage"
       }
     }
   }

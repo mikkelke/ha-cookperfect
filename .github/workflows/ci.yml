@@ -13,7 +13,7 @@ jobs:
         with:
           python-version: "3.14"
       - name: Install dependencies
-        run: pip install pytest-homeassistant-custom-component==0.13.375 aiousbwatcher==1.1.2 serialx==1.11.0 ruff
+        run: pip install pytest-homeassistant-custom-component==0.13.375 aiousbwatcher==1.1.2 serialx==1.11.0 habluetooth==7.1.2 ruff
       - name: Run tests
         run: pytest tests/ -v
       - name: Lint

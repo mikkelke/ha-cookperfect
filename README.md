@@ -18,6 +18,8 @@ with the Comfort Single only.
 - **Core temperature**: the lowest of the four needle readings.
 - **Ambient temperature**: the probe's ambient sensor.
 - **Needle 1-4** (diagnostic): the four sensors along the needle.
+- **Battery voltage** (diagnostic): the receiver battery.
+- **Battery** (diagnostic): low at 2.2 V or below, the limit the CookPerfect app uses.
 
 Readings arrive every few seconds. The sensors are unavailable while the receiver
 is off, which is the case when the probe cable is unplugged.
