@@ -4,9 +4,13 @@ import struct
 
 import pytest
 
-from custom_components.cookperfect.parser import core_temperature, parse_temperatures
+from custom_components.cookperfect.parser import (
+    core_temperature,
+    parse_battery_voltage,
+    parse_temperatures,
+)
 
-from .helpers import PAYLOAD_1, PAYLOAD_2, PAYLOAD_3
+from .helpers import PAYLOAD_1, PAYLOAD_2, PAYLOAD_3, status_payload
 
 
 @pytest.mark.parametrize(
@@ -48,3 +52,13 @@ def test_core_is_coldest_needle():
 def test_core_skips_invalid_needles_and_ambient():
     assert core_temperature((None, 22.5, None, 23.0, 5.0)) == 22.5
     assert core_temperature((None, None, None, None, 24.4)) is None
+
+
+def test_battery_voltage():
+    assert parse_battery_voltage(status_payload(2130)) == 2130
+
+
+@pytest.mark.parametrize("length", [0, 15, 18])
+def test_status_of_wrong_length_is_rejected(length):
+    with pytest.raises(ValueError):
+        parse_battery_voltage(bytes(length))
