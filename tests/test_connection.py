@@ -12,6 +12,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.cookperfect.const import (
+    SILENT_AFTER,
     STALE_AFTER,
     STATUS_UUID,
     TEMPERATURE_UUID,
@@ -30,6 +31,7 @@ from .helpers import (
     readings,
     service_info,
     setup,
+    status_payload,
 )
 
 
@@ -151,6 +153,96 @@ async def test_unavailable_event_keeps_a_connected_receiver(hass, stack, establi
     await advertise(hass, stack)
     stack[1].call_args.args[1](service_info())
     assert readings(hass) == CONNECTED
+
+
+async def pass_time(hass, freezer, seconds):
+    freezer.tick(seconds)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_silent_temperatures_reconnect_while_status_keeps_arriving(
+    hass, stack, establish, client, freezer
+):
+    await setup(hass)
+    await advertise(hass, stack)
+
+    await pass_time(hass, freezer, SILENT_AFTER - 5)
+    client.notify(status_payload(2900), STATUS_UUID)
+    client.disconnect.assert_not_called()
+    await pass_time(hass, freezer, 6)
+    client.disconnect.assert_awaited_once_with()
+    assert readings(hass) == CONNECTED
+
+    client.values[TEMPERATURE_UUID] = bytearray(PAYLOAD_2)
+    await advertise(hass, stack)
+    assert establish.await_count == 2
+    await pass_time(hass, freezer, STALE_AFTER + 1)
+    assert readings(hass)["core"] == "21.334"
+
+
+async def test_temperatures_keep_the_connection(
+    hass, stack, establish, client, freezer
+):
+    await setup(hass)
+    await advertise(hass, stack)
+    for _ in range(3):
+        await pass_time(hass, freezer, SILENT_AFTER - 5)
+        client.notify(PAYLOAD_1)
+    client.disconnect.assert_not_called()
+    assert readings(hass) == CONNECTED
+
+
+async def test_latched_value_after_reconnect_is_not_a_reading(
+    hass, stack, establish, client, freezer
+):
+    await setup(hass)
+    await advertise(hass, stack)
+    client.sends_temperatures = False
+    await pass_time(hass, freezer, SILENT_AFTER + 1)
+    await advertise(hass, stack)
+    assert establish.await_count == 2
+
+    await pass_time(hass, freezer, STALE_AFTER + 1)
+    client.notify(status_payload(2900), STATUS_UUID)
+    assert readings(hass) == UNAVAILABLE
+
+    client.notify(PAYLOAD_1)
+    assert readings(hass) == CONNECTED
+
+
+async def test_silent_receiver_reconnects_once_per_silence_window(
+    hass, stack, establish, client, freezer
+):
+    client.sends_temperatures = False
+    await setup(hass)
+    for _ in range(3 * SILENT_AFTER // 10):
+        await advertise(hass, stack)
+        await pass_time(hass, freezer, 10)
+    assert establish.await_count == 3
+    assert readings(hass) == UNAVAILABLE
+
+
+@pytest.mark.parametrize("hangs", [False, True])
+async def test_failed_disconnect_of_a_silent_receiver_hides_readings(
+    hass, stack, establish, client, freezer, hangs
+):
+    release = asyncio.Event()
+
+    async def disconnect():
+        if hangs:
+            await release.wait()
+        raise BleakError("not connected")
+
+    client.disconnect.side_effect = disconnect
+    await setup(hass)
+    await advertise(hass, stack)
+    for seconds in (SILENT_AFTER + 1, STALE_AFTER + 1):
+        freezer.tick(seconds)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert readings(hass) == UNAVAILABLE
+    release.set()
 
 
 @pytest.mark.parametrize("error", [BleakError("no free slot"), TimeoutError()])

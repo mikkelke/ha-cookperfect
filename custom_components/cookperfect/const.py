@@ -9,6 +9,8 @@ STATUS_UUID = "fbf11750-222c-2080-5a4d-55668df9e467"
 
 RETRY_DELAY = 30
 STALE_AFTER = 30
+# The receiver only notifies on changes; a working probe is rarely quiet this long.
+SILENT_AFTER = 60
 
 # Millivolts at or below which the CookPerfect app warns about the battery.
 LOW_BATTERY_VOLTAGE = 2200

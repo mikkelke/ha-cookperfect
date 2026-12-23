@@ -78,7 +78,8 @@ class FakeClient:
             STATUS_UUID: bytearray(status_payload(2900)),
         }
         self.read_gatt_char = AsyncMock(side_effect=self._read)
-        self.start_notify = AsyncMock()
+        self.sends_temperatures = True
+        self.start_notify = AsyncMock(side_effect=self._start_notify)
         self.stop_notify = AsyncMock()
         self.disconnect = AsyncMock()
 
@@ -86,6 +87,10 @@ class FakeClient:
         if isinstance(value := self.values[uuid], Exception):
             raise value
         return value
+
+    async def _start_notify(self, uuid, handler):
+        if uuid == TEMPERATURE_UUID and self.sends_temperatures:
+            handler(None, self.values[uuid])
 
     def notify(self, payload, uuid=TEMPERATURE_UUID):
         handlers = {call.args[0]: call.args[1] for call in self.start_notify.mock_calls}
